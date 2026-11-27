@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -24,12 +22,16 @@ class QuestionsScreen extends ConsumerStatefulWidget {
 
 class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
   static const int _pageSize = 10;
-  static const int _randomPool = 50;
+
+  /// 一级分类（派生自题型）：面试题=问答题，笔试题=客观题。
+  static const String _categoryInterview = '面试题';
+  static const String _categoryWritten = '笔试题';
 
   final _search = TextEditingController();
   final _scroll = ScrollController();
 
   int _tab = 0; // 0 = 全部，1 = 高频真题
+  String _category = _categoryInterview;
   int _page = 1;
   bool _hasMore = true;
   bool _loading = false;
@@ -76,7 +78,7 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
   Future<void> _bootstrap() async {
     try {
       final options = await ref.read(
-        questionOptionsProvider((industry: null, type: null)).future,
+        questionOptionsProvider((category: _category, industry: null, type: null)).future,
       );
       if (!mounted) return;
       NameCountOption? firstIndustry;
@@ -106,7 +108,7 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
     final seq = ++_optionsSeq;
     try {
       final data = await ref.read(
-        questionOptionsProvider((industry: _industry, type: _type)).future,
+        questionOptionsProvider((category: _category, industry: _industry, type: _type)).future,
       );
       if (!mounted || seq != _optionsSeq) return;
       setState(() {
@@ -142,7 +144,8 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
       final page = await ref.read(questionsRepositoryProvider).list(
             pageNum: _page,
             pageSize: _pageSize,
-            type: _type,
+            type: _category == _categoryInterview ? _type : null,
+            category: _category,
             industry: _industry,
             difficulty: _difficulty,
             skillFamilyId: _skillFamilyId,
@@ -159,30 +162,6 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
       if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _randomOne() async {
-    showToast(context, '正在随机抽取一题…');
-    try {
-      final repo = ref.read(questionsRepositoryProvider);
-      final page = await repo.list(
-        pageNum: 1,
-        pageSize: _randomPool,
-        type: _type,
-        industry: _industry,
-        difficulty: _difficulty,
-        skillFamilyId: _skillFamilyId,
-      );
-      if (!mounted) return;
-      if (page.items.isEmpty) {
-        showToast(context, '暂时没有可抽取的题目');
-        return;
-      }
-      final pick = page.items[math.Random().nextInt(page.items.length)];
-      context.push('/question/${pick.id}');
-    } catch (e) {
-      if (mounted) showToast(context, '$e');
     }
   }
 
@@ -272,6 +251,10 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
           _searchRow(),
           const SizedBox(height: 12),
           _tabs(),
+          if (_tab == 0) ...[
+            const SizedBox(height: 10),
+            _categoryRow(),
+          ],
           const SizedBox(height: 6),
           if (showFilters) _filterBar(),
           if (showFilters && hasSecondary) _activeSecondaryRow(),
@@ -352,7 +335,7 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
           ),
           const SizedBox(width: 10),
           GestureDetector(
-            onTap: _randomOne,
+            onTap: () => context.push('/questions/quiz'),
             child: Container(
               height: 46,
               padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -363,9 +346,9 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
               ),
               child: const Row(
                 children: [
-                  Icon(Icons.casino_outlined, size: 17, color: Colors.white),
+                  Icon(Icons.edit_note, size: 18, color: Colors.white),
                   SizedBox(width: 5),
-                  Text('随机一题',
+                  Text('刷题',
                       style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
                 ],
               ),
@@ -429,6 +412,94 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
     fontWeight: FontWeight.w700,
   );
 
+  /// 一级分类切换：面试题（问答题）/ 笔试题（单选/多选/判断/填空）。
+  Widget _categoryRow() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Row(
+        children: [
+          _categoryChip('面试题', _categoryInterview),
+          const SizedBox(width: 8),
+          _categoryChip('笔试题', _categoryWritten),
+          const Spacer(),
+          Text(
+            _category == _categoryInterview ? '问答题 · 技术面/HR面/综合面' : '单选 / 多选 / 判断 / 填空',
+            style: const TextStyle(fontSize: 11, color: AppColors.soft),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _categoryChip(String label, String value) {
+    final active = _category == value;
+    return GestureDetector(
+      onTap: () => _selectCategory(value),
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? AppColors.blue : Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: active ? AppColors.blue : AppColors.line),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: active ? Colors.white : AppColors.muted,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 切换一级分类：重置题型/技能方向/难度，按新分类重新拉取行业页签与列表。
+  Future<void> _selectCategory(String value) async {
+    if (_category == value) return;
+    setState(() {
+      _category = value;
+      _type = null;
+      _skillFamilyId = null;
+      _difficulty = null;
+      _page = 1;
+    });
+    try {
+      final options = await ref.read(
+        questionOptionsProvider((category: value, industry: null, type: null)).future,
+      );
+      if (!mounted) return;
+      String? industry;
+      for (final item in options.industries) {
+        if (item.name == _industry && item.count > 0) {
+          industry = item.name;
+          break;
+        }
+      }
+      if (industry == null) {
+        for (final item in options.industries) {
+          if (item.count > 0) {
+            industry = item.name;
+            break;
+          }
+        }
+      }
+      setState(() {
+        _industries = options.industries;
+        _types = options.types;
+        _skills = options.skillFamilies;
+        _difficulties = options.difficulties;
+        _industry = industry;
+      });
+    } catch (_) {
+      // 筛选项加载失败不阻塞列表
+    }
+    await _refreshScopedOptions();
+    await _load(reset: true);
+  }
+
   /// 分类导航只保留两行：行业（主导航）+ 题型。
   /// 技能方向与难度属于低频筛选，收进「筛选」弹层，避免手机上多行 chips 显得臃肿。
   Widget _filterBar() {
@@ -447,36 +518,39 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
                 onTap: () => _selectIndustry(item.name),
               ),
           ]),
-        if (types.isNotEmpty || _skills.isNotEmpty || _difficulties.isNotEmpty)
+        if (types.isNotEmpty || _skills.isNotEmpty || _difficulties.isNotEmpty || _category == _categoryWritten)
           Padding(
             padding: const EdgeInsets.only(left: 18),
             child: SizedBox(
               height: 32,
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 30,
-                    child: Center(child: Text('题型', style: _rowLabelStyle)),
-                  ),
-                  Expanded(
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        _SelectChip(
-                          label: '全部',
-                          active: _type == null,
-                          onTap: () => _selectType(null),
-                        ),
-                        for (final item in types)
-                          _SelectChip(
-                            label: item.name,
-                            count: item.count,
-                            active: _type == item.name,
-                            onTap: () => _selectType(item.name),
-                          ),
-                      ],
+                  if (_category == _categoryInterview) ...[
+                    SizedBox(
+                      width: 30,
+                      child: Center(child: Text('题型', style: _rowLabelStyle)),
                     ),
-                  ),
+                    Expanded(
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          _SelectChip(
+                            label: '全部',
+                            active: _type == null,
+                            onTap: () => _selectType(null),
+                          ),
+                          for (final item in types)
+                            _SelectChip(
+                              label: item.name,
+                              count: item.count,
+                              active: _type == item.name,
+                              onTap: () => _selectType(item.name),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ] else
+                    const Spacer(),
                   Padding(
                     padding: const EdgeInsets.only(left: 4, right: 18, top: 3),
                     child: _filterButton(),
@@ -732,7 +806,12 @@ class _QuestionsScreenState extends ConsumerState<QuestionsScreen> {
                   spacing: 7,
                   runSpacing: 7,
                   children: [
-                    if (question.type.isNotEmpty) _pill(question.type, AppColors.blue, const Color(0xFFE7EDFF)),
+                    if ((_category == _categoryInterview ? question.type : question.questionType).isNotEmpty)
+                      _pill(
+                        _category == _categoryInterview ? question.type : question.questionType,
+                        AppColors.blue,
+                        const Color(0xFFE7EDFF),
+                      ),
                     if (question.difficulty.isNotEmpty)
                       _pill(question.difficulty, AppColors.wine, const Color(0xFFFFE4D8)),
                     if (question.industry.isNotEmpty) _pill(question.industry, AppColors.ink, const Color(0x0F002B99)),

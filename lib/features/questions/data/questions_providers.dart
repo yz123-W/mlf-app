@@ -13,18 +13,20 @@ final questionsRepositoryProvider = Provider<QuestionsRepository>(
   (ref) => QuestionsRepository(ref.watch(questionsApiProvider)),
 );
 
-/// 筛选项查询键：按「行业 + 题型」分层统计题数。
-typedef QuestionOptionsQuery = ({String? industry, String? type});
+/// 筛选项查询键：按「一级分类 + 行业 + 题型」分层统计题数。
+typedef QuestionOptionsQuery = ({String? category, String? industry, String? type});
 
 /// 筛选项（行业 / 题型 / 技能方向 / 难度）。
 ///
-/// 行业计数为全库口径；题型随行业统计，技能方向与难度随「行业 + 题型」统计，
+/// 行业计数为「分类 + 全库」口径；题型随行业统计，技能方向与难度随「行业 + 题型」统计，
 /// 与 Web 学生端题库页的层级联动规则一致。
 final questionOptionsProvider =
     FutureProvider.family<QuestionOptions, QuestionOptionsQuery>(
-  (ref, query) => ref
-      .watch(questionsRepositoryProvider)
-      .options(industry: query.industry, type: query.type),
+  (ref, query) => ref.watch(questionsRepositoryProvider).options(
+        industry: query.industry,
+        type: query.type,
+        category: query.category,
+      ),
 );
 
 /// 高频真题库专场。

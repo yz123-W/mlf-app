@@ -5,6 +5,8 @@
 /// `StudentJobController`(`/interview/job/list`)。
 library;
 
+import '../../interview/data/interview_models.dart';
+
 /// 积分概览（`/interview/points/overview` 的 `data`）。
 class PointsOverview {
   const PointsOverview({
@@ -116,7 +118,7 @@ class CheckinSummary {
       );
 }
 
-/// 在招岗位（`/interview/job/list` 的 `rows[]`）。
+/// 在招岗位（`/interview/job/list` 与 `/interview/job/match` 的 `rows[]`）。
 class JobItem {
   const JobItem({
     required this.id,
@@ -139,6 +141,9 @@ class JobItem {
 
   /// 当前学生是否已投递。
   final bool applied;
+
+  /// 行业展示文案（码值映射，回退原值）。
+  String get industryText => InterviewDict.industry(industry);
 
   factory JobItem.fromJson(Map<String, dynamic> json) => JobItem(
         id: _asInt(json['id']),

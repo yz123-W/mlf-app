@@ -23,6 +23,13 @@ String? asNullableString(Object? value) {
   return text.isEmpty ? null : text;
 }
 
+/// 取双精度数，兼容 int / num / string，无法解析时返回 [fallback]。
+double asDouble(Object? value, {double fallback = 0}) {
+  if (value is num) return value.toDouble();
+  if (value is String) return double.tryParse(value) ?? fallback;
+  return fallback;
+}
+
 /// 把任意值转为 `List<Map<String, dynamic>>`，非列表 / 非对象元素直接忽略。
 List<Map<String, dynamic>> asMapList(Object? value) {
   if (value is List) {

@@ -48,12 +48,24 @@ class HomeApi {
     return rowsOf(res).map(InterviewReportItem.fromJson).toList();
   }
 
-  /// 推荐岗位（分页接口，取 `rows`）。
+  /// 推荐岗位：走个性化匹配接口，与岗位页「推荐」同源（服务端已按匹配度排序）。
+  ///
+  /// 匹配接口的岗位主键为 `jobId`、`applied` 为布尔值，这里转换成首页模型约定。
   Future<List<JobItem>> recommendJobs({int limit = 3}) async {
     final res = await _client.getJson(
-      '/interview/job/list',
+      '/interview/job/match',
       query: {'pageNum': 1, 'pageSize': limit},
     );
-    return rowsOf(res).map(JobItem.fromJson).toList();
+    final data = res['data'];
+    if (data is! Map || data['rows'] is! List) return const [];
+    final items = <JobItem>[];
+    for (final raw in data['rows'] as List) {
+      if (raw is! Map) continue;
+      final map = Map<String, dynamic>.from(raw)
+        ..['id'] = raw['jobId']
+        ..['applied'] = raw['applied'] == true ? '1' : '0';
+      items.add(JobItem.fromJson(map));
+    }
+    return items;
   }
 }

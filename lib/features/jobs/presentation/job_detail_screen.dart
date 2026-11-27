@@ -10,9 +10,12 @@ import 'apply_sheet.dart';
 
 /// 岗位详情：信息头 + 详情卡 + 底部投递按钮。
 class JobDetailScreen extends ConsumerStatefulWidget {
-  const JobDetailScreen({super.key, required this.jobId});
+  const JobDetailScreen({super.key, required this.jobId, this.resumeId});
 
   final int jobId;
+
+  /// 列表页当前选中的简历；为空时后端按默认简历匹配。
+  final int? resumeId;
 
   @override
   ConsumerState<JobDetailScreen> createState() => _JobDetailScreenState();
@@ -20,6 +23,7 @@ class JobDetailScreen extends ConsumerStatefulWidget {
 
 class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
   JobSummary? _job;
+  JobMatchInfo? _match;
   bool _loading = true;
   String? _error;
 
@@ -35,12 +39,21 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
       _error = null;
     });
     try {
-      final job = await ref
-          .read(jobsRepositoryProvider)
-          .jobDetail(widget.jobId);
+      final repo = ref.read(jobsRepositoryProvider);
+      final job = await repo.jobDetail(widget.jobId);
+      JobMatchInfo? match;
+      try {
+        match = await repo.jobMatchDetail(
+          widget.jobId,
+          resumeId: widget.resumeId,
+        );
+      } catch (_) {
+        match = null;
+      }
       if (!mounted) return;
       setState(() {
         _job = job;
+        _match = match;
         _loading = false;
       });
     } catch (e) {
@@ -132,10 +145,227 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
         ),
       );
     }
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
-      children: [_header(job), const SizedBox(height: 16), _infoCard(job)],
+    return RefreshIndicator(
+      color: AppColors.blue,
+      onRefresh: _load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
+        children: [
+          _header(job),
+          const SizedBox(height: 16),
+          _infoCard(job),
+          // 仅展示已完成 AI 评审的岗位；未评审（pending/未进 Top10）不展示点评卡片
+          if (_match != null && _match!.hasAi) ...[
+            const SizedBox(height: 16),
+            _aiMatchCard(_match!),
+          ],
+          if (job.responsibilityLines.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _bulletsCard('岗位职责', job.responsibilityLines),
+          ],
+          if (job.requirementLines.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _bulletsCard('任职要求', job.requirementLines),
+          ],
+          if (job.benefitList.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _benefitsCard(job.benefitList),
+          ],
+        ],
+      ),
     );
+  }
+
+  Widget _aiMatchCard(JobMatchInfo match) {
+    const dimensionLabels = {
+      'skills': '技能',
+      'experience': '经验',
+      'education': '学历',
+      'location': '地点',
+      'potential': '潜力',
+    };
+    const dimensionMax = {
+      'skills': 40,
+      'experience': 25,
+      'education': 10,
+      'location': 10,
+      'potential': 15,
+    };
+    final ruleReasons = match.matchReasons
+        .where((e) => !e.startsWith('【LLM】'))
+        .toList();
+    return MlfCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'AI 匹配点评',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              ),
+              const Spacer(),
+              if (match.hasLevel)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: match.matchLevel == '高'
+                        ? const Color(0x146B001B)
+                        : const Color(0x0F002B99),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    match.levelText,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: match.matchLevel == '高'
+                          ? AppColors.wine
+                          : AppColors.blue,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            match.aiReason,
+            style: const TextStyle(
+              color: AppColors.ink,
+              fontSize: 13,
+              height: 1.6,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (match.aiDimensions.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final entry in match.aiDimensions.entries)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0x0F002B99),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${dimensionLabels[entry.key] ?? entry.key} '
+                      '${_dimensionValue(entry.value, dimensionMax[entry.key])}',
+                      style: const TextStyle(
+                        color: AppColors.blue,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          if (match.aiEvidence.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Text(
+              '评分依据',
+              style: TextStyle(
+                color: AppColors.muted,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            for (final evidence in match.aiEvidence)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: Text(
+                  '· $evidence',
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 12,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+          ],
+          if (match.missingSkills.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text(
+              '待补技能',
+              style: TextStyle(
+                color: AppColors.muted,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 7,
+              runSpacing: 7,
+              children: [
+                for (final skill in match.missingSkills)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0x0F6B001B),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      skill,
+                      style: const TextStyle(
+                        color: AppColors.wine,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          if (match.aiRisk.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              '风险提示：${match.aiRisk}',
+              style: const TextStyle(
+                color: AppColors.wine,
+                fontSize: 12,
+                height: 1.5,
+              ),
+            ),
+          ],
+          if (ruleReasons.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              '规则依据 · ${ruleReasons.join('／')}',
+              style: const TextStyle(
+                color: AppColors.muted,
+                fontSize: 10.5,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 维度展示：模型可能返回权重分（如 35/40），也可能返回百分制，统一换算到权重上限。
+  String _dimensionValue(num value, int? max) {
+    final limit = max ?? 100;
+    if (value > limit) {
+      return '${(value / 100 * limit).toStringAsFixed(0)}/$limit';
+    }
+    return '${value.toStringAsFixed(0)}/$limit';
   }
 
   Widget _header(JobSummary job) {
@@ -184,14 +414,21 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           const SizedBox(height: 6),
           Row(
             children: [
-              const Icon(Icons.place_outlined, size: 15, color: AppColors.muted),
+              const Icon(
+                Icons.place_outlined,
+                size: 15,
+                color: AppColors.muted,
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   job.workLocation.isEmpty ? '地点面议' : job.workLocation,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+                  style: const TextStyle(
+                    color: AppColors.muted,
+                    fontSize: 12.5,
+                  ),
                 ),
               ),
             ],
@@ -213,6 +450,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           ),
           const SizedBox(height: 14),
           _row('行业', job.industry.isEmpty ? '不限' : job.industryText),
+          _row('薪资', job.salaryText),
           _row(
             '招聘人数',
             job.recruitCount == null || job.recruitCount! <= 0
@@ -220,8 +458,98 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
                 : '${job.recruitCount} 人',
           ),
           _row('工作地点', job.workLocation.isEmpty ? '面议' : job.workLocation),
+          _row('学历要求', job.education.isEmpty ? '不限' : job.education),
+          _row('经验要求', job.workYears.isEmpty ? '不限' : job.workYears),
+          if (job.jobType.isNotEmpty) _row('工作性质', job.jobType),
           _row('发布时间', job.publishDate.isEmpty ? '-' : job.publishDate),
           _row('岗位状态', job.applied ? '已投递' : '在招', last: true),
+        ],
+      ),
+    );
+  }
+
+  /// 分点列表卡片（岗位职责 / 任职要求）
+  Widget _bulletsCard(String title, List<String> items) {
+    return MlfCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < items.length; i++)
+            Padding(
+              padding: EdgeInsets.only(bottom: i == items.length - 1 ? 0 : 9),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    margin: const EdgeInsets.only(top: 7, right: 8),
+                    width: 4,
+                    height: 4,
+                    decoration: const BoxDecoration(
+                      color: AppColors.blue,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      items[i],
+                      style: const TextStyle(
+                        color: AppColors.ink,
+                        fontSize: 13,
+                        height: 1.65,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 福利标签卡片
+  Widget _benefitsCard(List<String> items) {
+    return MlfCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '福利亮点',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final item in items)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0x12186F45),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    item,
+                    style: const TextStyle(
+                      color: AppColors.success,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );

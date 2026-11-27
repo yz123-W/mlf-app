@@ -43,6 +43,9 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
   String? _keyword;
   final List<JobSummary> _items = [];
 
+  /// jobId → 匹配详情（匹配档位 / 理由 / 缺口），与 [_items] 同步维护。
+  final Map<int, JobMatchInfo> _matchInfo = {};
+
   /// 0 = 推荐（服务端顺序），1 = 最新（按发布时间倒序）。
   int _sortTab = 0;
 
@@ -54,11 +57,16 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
   /// 未处理邀约数（用于二级入口角标；失败则不显示）。
   int _pendingInvites = 0;
 
+  /// 可选简历（仅解析成功的）与当前匹配所用简历；为空时后端自动选择。
+  List<ResumeBrief> _resumes = const [];
+  int? _resumeId;
+
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadResumes();
       _load(reset: true);
       _loadInviteBadge();
     });
@@ -100,25 +108,25 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
         _page = 1;
         _hasMore = true;
         _items.clear();
+        _matchInfo.clear();
       }
     });
     try {
-      // 默认画像为空串表示「不限」，接口层自动忽略，等价于不带推荐条件。
+      // 画像与简历由后端解析，客户端只传分页与关键词。
       final profile = _defaultProfileForLoad();
       _usedProfileSig = _profileSignature(profile);
-      final (rows, total) = await ref
+      final (rows, matchInfo, total) = await ref
           .read(jobsRepositoryProvider)
-          .jobList(
+          .jobMatch(
             pageNum: _page,
             pageSize: _pageSize,
             keyword: _keyword,
-            industry: profile?.industry,
-            city: profile?.city,
-            jobKeyword: profile?.jobName,
+            resumeId: _resumeId,
           );
       if (!mounted) return;
       setState(() {
         _items.addAll(rows);
+        _matchInfo.addAll(matchInfo);
         _total = total;
         _hasMore = _items.length < total;
         _page += 1;
@@ -133,8 +141,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
   /// 供异步流程读取默认画像（不能在 build 之外 watch）。
   JobProfileM? _defaultProfileForLoad() {
     final profiles =
-        ref.read(jobProfileListProvider).asData?.value ??
-        const <JobProfileM>[];
+        ref.read(jobProfileListProvider).asData?.value ?? const <JobProfileM>[];
     for (final profile in profiles) {
       if (profile.isDefault) return profile;
     }
@@ -174,7 +181,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
 
   /// 当前展示的岗位：本地筛选 + 排序，不动服务端分页。
   ///
-  /// 命中默认目标画像的岗位始终置顶（服务端已排序，此处兜底「最新」排序）。
+  /// 「推荐」排序直接使用服务端返回顺序（已按匹配度排序）。
   List<JobSummary> get _visible {
     var list = _items.where((job) {
       if (_onlyOpen && job.applied) return false;
@@ -189,11 +196,6 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
             a.publishDate.isEmpty ? '' : a.publishDate,
           ),
         );
-    }
-    if (list.any((job) => job.isRecommended)) {
-      final matched = list.where((job) => job.isRecommended).toList();
-      final rest = list.where((job) => !job.isRecommended).toList();
-      return [...matched, ...rest];
     }
     return list;
   }
@@ -216,18 +218,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
     return list;
   }
 
-  /// 默认目标岗位画像；未显式设默认时返回 null（列表全部展示，不做推荐置顶）。
-  JobProfileM? get _defaultProfile {
-    final profiles =
-        ref.watch(jobProfileListProvider).asData?.value ??
-        const <JobProfileM>[];
-    for (final profile in profiles) {
-      if (profile.isDefault) return profile;
-    }
-    return null;
-  }
-
-  /// 画像参数签名：默认画像切换后据此触发列表重载，让推荐结果同步更新。
+  /// 画像参数签名：默认画像切换后据此触发列表重载（城市等画像维度仍参与匹配）。
   String _profileSignature(JobProfileM? profile) => profile == null
       ? ''
       : '${profile.industry}|${profile.city}|${profile.jobName}';
@@ -259,7 +250,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
         children: [
           _header(),
           _searchRow(),
-          _profileMatch(),
+          _resumeMatch(),
           _toolbar(),
           Expanded(child: _list()),
         ],
@@ -447,19 +438,133 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
     );
   }
 
-  // ------------------------------------------------------------------ 岗位画像
+  // ------------------------------------------------------------------ 简历匹配
 
-  Widget _profileMatch() {
-    final profile = _defaultProfile;
-    final summary = profile?.summary ?? '';
-    final hasProfile = profile != null;
+  /// 当前匹配所用简历：显式选择 > 默认简历 > 第一份解析成功的简历。
+  ResumeBrief? get _activeResume {
+    if (_resumes.isEmpty) return null;
+    if (_resumeId != null) {
+      for (final resume in _resumes) {
+        if (resume.id == _resumeId) return resume;
+      }
+    }
+    for (final resume in _resumes) {
+      if (resume.isDefault) return resume;
+    }
+    return _resumes.first;
+  }
+
+  /// 拉取简历列表；只保留解析成功的，解析中/未解析的简历不参与匹配。
+  Future<void> _loadResumes() async {
+    final rows = (await ref.read(jobsRepositoryProvider).resumeList())
+        .where((e) => e.isParsed)
+        .toList();
+    if (!mounted) return;
+    setState(() {
+      _resumes = rows;
+      if (_resumeId != null && !rows.any((e) => e.id == _resumeId)) {
+        _resumeId = null;
+      }
+    });
+  }
+
+  Future<void> _pickResume() async {
+    final picked = await showModalBottomSheet<ResumeBrief>(
+      context: context,
+      backgroundColor: AppColors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(23)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(22, 20, 22, 4),
+              child: Text(
+                '选择用于匹配的简历',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 22),
+              child: Text(
+                '岗位会按所选简历的技能、学历与工作年限重新匹配排序',
+                style: TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (final resume in _resumes) _resumeOption(sheetContext, resume),
+            const SizedBox(height: 14),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _resumeId = picked.id);
+    _load(reset: true);
+  }
+
+  Widget _resumeOption(BuildContext sheetContext, ResumeBrief resume) {
+    final active = (_resumeId ?? _activeResume?.id) == resume.id;
+    return InkWell(
+      onTap: () => Navigator.of(sheetContext).pop(resume),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 11),
+        child: Row(
+          children: [
+            Icon(
+              active ? Icons.radio_button_checked : Icons.radio_button_off,
+              size: 19,
+              color: active ? AppColors.blue : AppColors.muted,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                resume.displayName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 14, color: AppColors.ink),
+              ),
+            ),
+            if (resume.isDefault)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE7EDFF),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  '默认',
+                  style: TextStyle(
+                    color: AppColors.blue,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _resumeMatch() {
+    final resume = _activeResume;
+    final hasResume = resume != null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => context.push('/interview/job-profile').then((_) {
-          ref.invalidate(jobProfileListProvider);
-        }),
+        onTap: hasResume
+            ? _pickResume
+            : () async {
+                await context.push('/profile/resumes');
+                if (!mounted) return;
+                await _loadResumes();
+                if (mounted) _load(reset: true);
+              },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
@@ -478,7 +583,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                   border: Border.all(color: const Color(0x1F6B001B)),
                 ),
                 child: const Icon(
-                  Icons.my_location,
+                  Icons.description_outlined,
                   size: 15,
                   color: AppColors.wine,
                 ),
@@ -492,7 +597,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                     Row(
                       children: [
                         Text(
-                          hasProfile ? '目标岗位 · 默认' : '目标岗位 · 未设置',
+                          hasResume ? '简历匹配' : '简历 · 未上传',
                           style: const TextStyle(
                             fontSize: 8,
                             letterSpacing: .8,
@@ -500,10 +605,10 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        if (summary.isNotEmpty)
+                        if (hasResume)
                           Flexible(
                             child: Text(
-                              summary,
+                              resume.displayName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -517,9 +622,9 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      hasProfile
-                          ? '已按目标岗位推荐 · 匹配岗位置顶并标记「推荐」'
-                          : '设置目标岗位后，匹配岗位会置顶并标记「推荐」',
+                      hasResume
+                          ? '已按简历匹配 · 展示匹配档位与推荐依据'
+                          : '上传并解析简历后，岗位会按匹配度排序并标记档位',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -536,7 +641,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      hasProfile ? '调整画像' : '去设置',
+                      hasResume ? '切换简历' : '去上传',
                       style: const TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
@@ -881,21 +986,22 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
   }
 
   Widget _jobRow(JobSummary job, {required bool first}) {
+    final match = _matchInfo[job.id];
     final companyLine = [
       job.tenantName.isEmpty ? '未知企业' : job.tenantName,
       if (job.industryText.isNotEmpty) job.industryText,
-      if (job.workLocation.isNotEmpty) job.workLocation,
+      if ((job.recruitCount ?? 0) > 0) '招 ${job.recruitCount} 人',
     ].join(' · ');
-    final hiring = (job.recruitCount ?? 0) > 0
-        ? '招 ${job.recruitCount} 人'
-        : null;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () =>
-          context.push('/jobs/${job.id}').then((_) => _load(reset: true)),
+      onTap: () => context
+          .push(
+            '/jobs/${job.id}${_resumeId == null ? '' : '?resumeId=$_resumeId'}',
+          )
+          .then((_) => _load(reset: true)),
       child: Container(
-        padding: EdgeInsets.only(top: first ? 8 : 12, bottom: 11),
+        padding: EdgeInsets.only(top: first ? 8 : 14, bottom: 13),
         decoration: BoxDecoration(
           border: Border(
             top: BorderSide(color: first ? Colors.transparent : _line),
@@ -914,56 +1020,70 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
                       color: AppColors.ink,
-                      height: 1.4,
+                      height: 1.35,
                     ),
                   ),
                 ),
-                if (hiring != null) ...[
-                  const SizedBox(width: 10),
-                  Text(
-                    hiring,
+                const SizedBox(width: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 150),
+                  child: Text(
+                    job.salaryText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
                     style: const TextStyle(
                       fontFamily: _serif,
-                      fontSize: 17,
+                      fontSize: 16,
                       fontWeight: FontWeight.w800,
                       color: AppColors.wine,
                       height: 1,
                       letterSpacing: -.2,
                     ),
                   ),
-                ],
+                ),
               ],
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 6),
             Text(
               companyLine,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 10, color: AppColors.muted),
+              style: const TextStyle(fontSize: 11, color: Color(0xFF5B6474)),
             ),
-            const SizedBox(height: 7),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 5,
               runSpacing: 5,
               children: [
-                if (job.isRecommended)
-                  _tag('推荐', AppColors.wine, const Color(0x0F6B001B)),
+                if (match != null && match.hasLevel)
+                  _tag(
+                    match.levelText,
+                    match.matchLevel == '高'
+                        ? AppColors.wine
+                        : match.matchLevel == '中'
+                        ? AppColors.blue
+                        : AppColors.muted,
+                    const Color(0x0F6B001B),
+                  ),
+                if (match != null && match.missingSkills.isNotEmpty)
+                  _tag('待补 ${match.missingSkills.first}'),
+                if (job.workYears.isNotEmpty) _infoTag(job.workYears),
+                if (job.education.isNotEmpty) _infoTag(job.education),
+                if (job.jobType.isNotEmpty) _infoTag(job.jobType),
                 if (job.applied)
                   _tag('已投递', AppColors.success, const Color(0x12186F45)),
-                if (job.industryText.isNotEmpty) _tag(job.industryText),
-                if (job.workLocation.isNotEmpty) _tag(job.workLocation),
-                if (job.publishDate.isNotEmpty) _tag('发布于 ${job.publishDate}'),
               ],
             ),
-            const SizedBox(height: 9),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Container(
-                  width: 30,
-                  height: 30,
+                  width: 28,
+                  height: 28,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: _paperDim,
@@ -974,7 +1094,7 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                     _companyMark(job.tenantName),
                     style: const TextStyle(
                       fontFamily: _serif,
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: FontWeight.w700,
                       color: AppColors.ink,
                     ),
@@ -1011,13 +1131,15 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            job.applied ? '投递已送达，等待企业查看' : '在招中 · 可直接投递',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 9,
-                              color: AppColors.muted,
+                          Expanded(
+                            child: Text(
+                              job.applied ? '投递已送达，等待企业查看' : '在招中 · 可直接投递',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 9,
+                                color: AppColors.muted,
+                              ),
                             ),
                           ),
                         ],
@@ -1026,33 +1148,64 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                GestureDetector(
-                  onTap: job.applied ? _openApplications : () => _apply(job),
-                  child: Container(
-                    height: 32,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: job.applied ? Colors.transparent : AppColors.blue,
-                      borderRadius: BorderRadius.circular(16),
-                      border: job.applied ? Border.all(color: _line2) : null,
-                    ),
+                if (job.workLocation.isNotEmpty)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 92),
                     child: Text(
-                      job.applied ? '查看进度' : '立即投递',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: job.applied
-                            ? AppColors.ink
-                            : const Color(0xFFFBF4E2),
+                      job.workLocation,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        color: AppColors.muted,
                       ),
                     ),
                   ),
-                ),
+                const SizedBox(width: 8),
+                _applyButton(job),
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _applyButton(JobSummary job) {
+    return GestureDetector(
+      onTap: job.applied ? _openApplications : () => _apply(job),
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 13),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: job.applied ? Colors.transparent : AppColors.blue,
+          borderRadius: BorderRadius.circular(15),
+          border: job.applied ? Border.all(color: _line2) : null,
+        ),
+        child: Text(
+          job.applied ? '查看进度' : '立即投递',
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: job.applied ? AppColors.ink : const Color(0xFFFBF4E2),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _infoTag(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0x0A121729),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Text(
+        text,
+        style: const TextStyle(fontSize: 9, color: Color(0xFF4A5568)),
       ),
     );
   }

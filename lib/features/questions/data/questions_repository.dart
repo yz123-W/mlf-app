@@ -11,6 +11,7 @@ class QuestionsRepository {
     int pageNum = 1,
     int pageSize = 10,
     String? type,
+    String? category,
     String? industry,
     String? difficulty,
     int? skillFamilyId,
@@ -21,6 +22,7 @@ class QuestionsRepository {
         pageNum: pageNum,
         pageSize: pageSize,
         type: type,
+        category: category,
         industry: industry,
         difficulty: difficulty,
         skillFamilyId: skillFamilyId,
@@ -28,8 +30,8 @@ class QuestionsRepository {
         packId: packId,
       );
 
-  Future<QuestionOptions> options({String? industry, String? type}) =>
-      _api.options(industry: industry, type: type);
+  Future<QuestionOptions> options({String? industry, String? type, String? category}) =>
+      _api.options(industry: industry, type: type, category: category);
 
   Future<List<QuestionPack>> packs() => _api.packs();
 

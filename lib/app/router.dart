@@ -26,6 +26,10 @@ import '../features/messages/presentation/system_notice_screen.dart';
 import '../features/profile/presentation/checkin_screen.dart';
 import '../features/profile/presentation/profile_edit_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
+import '../features/quiz/presentation/quiz_records_screen.dart';
+import '../features/quiz/presentation/quiz_result_screen.dart';
+import '../features/quiz/presentation/quiz_screen.dart';
+import '../features/quiz/presentation/quiz_setup_screen.dart';
 import '../features/questions/presentation/favorite_list_screen.dart';
 import '../features/questions/presentation/question_detail_screen.dart';
 import '../features/questions/presentation/questions_screen.dart';
@@ -56,6 +60,24 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/guide/2', builder: (_, _) => const GuideResumeScreen()),
       GoRoute(path: '/warmup/improv', builder: (_, _) => const ImprovScreen()),
       GoRoute(path: '/warmup/speed', builder: (_, _) => const SpeedScreen()),
+      // 题库刷题：组卷 → 答题 → 结果 → 记录（全屏路由，不挂底部导航）
+      GoRoute(path: '/questions/quiz', builder: (_, _) => const QuizSetupScreen()),
+      GoRoute(
+        path: '/questions/quiz/records',
+        builder: (_, _) => const QuizRecordsScreen(),
+      ),
+      GoRoute(
+        path: '/questions/quiz/solve/:paperId',
+        builder: (_, state) => QuizScreen(
+          paperId: int.tryParse(state.pathParameters['paperId'] ?? '') ?? 0,
+        ),
+      ),
+      GoRoute(
+        path: '/questions/quiz/result/:paperId',
+        builder: (_, state) => QuizResultScreen(
+          paperId: int.tryParse(state.pathParameters['paperId'] ?? '') ?? 0,
+        ),
+      ),
       GoRoute(
         path: '/question/:id',
         builder: (_, state) => QuestionDetailScreen(
@@ -108,6 +130,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/jobs/:id',
         builder: (_, state) => JobDetailScreen(
           jobId: int.tryParse(state.pathParameters['id'] ?? '') ?? 0,
+          resumeId: int.tryParse(state.uri.queryParameters['resumeId'] ?? ''),
         ),
       ),
       GoRoute(

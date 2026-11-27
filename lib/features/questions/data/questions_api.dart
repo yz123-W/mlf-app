@@ -16,6 +16,7 @@ class QuestionsApi {
     int pageNum = 1,
     int pageSize = 10,
     String? type,
+    String? category,
     String? industry,
     String? difficulty,
     int? skillFamilyId,
@@ -27,7 +28,8 @@ class QuestionsApi {
       query: {
         'pageNum': pageNum,
         'pageSize': pageSize,
-        if (_notEmpty(type)) 'type': type,
+        'type': ?type,
+        'category': ?category,
         if (_notEmpty(industry)) 'industry': industry,
         if (_notEmpty(difficulty)) 'difficulty': difficulty,
         'skillFamilyId': ?skillFamilyId,
@@ -41,12 +43,13 @@ class QuestionsApi {
   /// 筛选项（行业 / 题型 / 技能方向带题数，难度为取值列表）。
   ///
   /// `industry` 与 `type` 用于分层统计：题型随行业变化，技能方向与难度随「行业 + 题型」变化。
-  Future<QuestionOptions> options({String? industry, String? type}) async {
+  Future<QuestionOptions> options({String? industry, String? type, String? category}) async {
     final res = await _client.getJson(
       '/interview/bank/options',
       query: {
         if (_notEmpty(industry)) 'industry': industry,
         if (_notEmpty(type)) 'type': type,
+        if (_notEmpty(category)) 'category': category,
       },
     );
     final data = res['data'];

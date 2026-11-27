@@ -13,6 +13,7 @@ class Question {
     required this.id,
     this.questionNo = '',
     this.type = '',
+    this.questionType = '',
     this.industry = '',
     this.difficulty = '',
     this.content = '',
@@ -26,8 +27,11 @@ class Question {
   final int id;
   final String questionNo;
 
-  /// 题型（运营端分类体系中文名）。
+  /// 面试类型（技术面 / HR面 / 综合面 / 笔试）。
   final String type;
+
+  /// 题型（问答题 / 单选题 / 多选题 / 判断题 / 填空题）。
+  final String questionType;
 
   /// 行业。
   final String industry;
@@ -57,6 +61,7 @@ class Question {
         id: asInt(json['id']),
         questionNo: asString(json['questionNo']),
         type: asString(json['type']),
+        questionType: asString(json['questionType']),
         industry: asString(json['industry']),
         difficulty: asString(json['difficulty']),
         content: asString(json['content']),

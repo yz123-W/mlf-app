@@ -453,7 +453,7 @@ class HomeScreen extends ConsumerWidget {
           const SizedBox(height: 9),
           Row(
             children: [
-              if (job.industry.isNotEmpty) _tag(job.industry),
+              if (job.industry.isNotEmpty) _tag(job.industryText),
               if (job.recruitCount != null) ...[
                 const SizedBox(width: 8),
                 _tag('招 ${job.recruitCount} 人'),

@@ -25,6 +25,21 @@ class JobsRepository {
 
   Future<JobSummary> jobDetail(int id) => _api.jobDetail(id);
 
+  Future<(List<JobSummary>, Map<int, JobMatchInfo>, int)> jobMatch({
+    int pageNum = 1,
+    int pageSize = 10,
+    String? keyword,
+    int? resumeId,
+  }) => _api.jobMatch(
+    pageNum: pageNum,
+    pageSize: pageSize,
+    keyword: keyword,
+    resumeId: resumeId,
+  );
+
+  Future<JobMatchInfo> jobMatchDetail(int jobId, {int? resumeId}) =>
+      _api.jobMatchDetail(jobId, resumeId: resumeId);
+
   Future<String> apply(int jobId, {int? resumeId}) =>
       _api.apply(jobId, resumeId: resumeId);
 

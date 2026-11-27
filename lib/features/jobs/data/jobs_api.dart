@@ -40,6 +40,51 @@ class JobsApi {
     return JobSummary.fromJson(_dataMap(res));
   }
 
+  /// 个性化岗位匹配列表（规则分 + 档位 + 理由，服务端已按匹配度排序）。
+  ///
+  /// 返回 (岗位列表, jobId→匹配详情, 总数)；简历由后端解析，[resumeId] 为空时
+  /// 后端按「默认简历 > 最近解析成功」自动选择。
+  Future<(List<JobSummary>, Map<int, JobMatchInfo>, int)> jobMatch({
+    int pageNum = 1,
+    int pageSize = 10,
+    String? keyword,
+    int? resumeId,
+  }) async {
+    final res = await _client.getJson(
+      '/interview/job/match',
+      query: {
+        'pageNum': pageNum,
+        'pageSize': pageSize,
+        if (_notEmpty(keyword)) 'keyword': keyword,
+        if (resumeId != null && resumeId > 0) 'resumeId': resumeId,
+      },
+    );
+    final data = _dataMap(res);
+    final rows = data['rows'] is List ? data['rows'] as List : const [];
+    final items = <JobSummary>[];
+    final matchInfo = <int, JobMatchInfo>{};
+    for (final raw in rows) {
+      if (raw is! Map) continue;
+      final map = Map<String, dynamic>.from(raw);
+      final jobId = int.tryParse('${map['jobId']}') ?? 0;
+      final jobJson = Map<String, dynamic>.from(map)
+        ..['id'] = jobId
+        ..['applied'] = map['applied'] == true ? '1' : '0';
+      items.add(JobSummary.fromJson(jobJson));
+      matchInfo[jobId] = JobMatchInfo.fromJson(map);
+    }
+    return (items, matchInfo, int.tryParse('${data['total']}') ?? 0);
+  }
+
+  /// 单岗位匹配详情（含 AI 评语、分维度、证据与风险）。
+  Future<JobMatchInfo> jobMatchDetail(int jobId, {int? resumeId}) async {
+    final res = await _client.getJson(
+      '/interview/job/match/$jobId',
+      query: {if (resumeId != null && resumeId > 0) 'resumeId': resumeId},
+    );
+    return JobMatchInfo.fromJson(_dataMap(res));
+  }
+
   /// 投递（`resumeId` 可选；后端返回业务提示文案）。
   Future<String> apply(int jobId, {int? resumeId}) async {
     final path = resumeId == null

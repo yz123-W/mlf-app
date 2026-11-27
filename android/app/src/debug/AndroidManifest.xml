@@ -4,4 +4,11 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 模拟器上 Impeller 的着色器编译会显著拖慢首帧，debug 包回退到 Skia 渲染。
+         仅在 debug 构建生效，release 不受影响。 -->
+    <application>
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
+    </application>
 </manifest>
